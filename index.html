@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>P2P Screen Share & Remote Pointer</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- PeerJS (P2P通信用ライブラリ) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>🖥️ P2P リモート画面共有</h1>
+    <div id="status-badge" class="badge disconnected">未接続</div>
+  </header>
+
+  <main>
+    <!-- 初期選択・接続パネル -->
+    <section id="setup-panel" class="card">
+      <div class="mode-grid">
+        <!-- ホスト側（画面を見せる側） -->
+        <div class="mode-box">
+          <h2>1. 画面を共有する（ホスト）</h2>
+          <p>自分の画面を相手に公開し、接続用IDを発行します。</p>
+          <button id="btn-start-host" class="btn primary">画面共有を開始</button>
+          
+          <div id="host-info" class="hidden">
+            <label>あなたの接続ID（相手に伝えてください）:</label>
+            <div class="copy-group">
+              <input type="text" id="my-peer-id" readonly>
+              <button id="btn-copy-id" class="btn">コピー</button>
+            </div>
+            <p class="hint">※相手が接続すると自動で画面が送信されます。</p>
+            <button id="btn-stop-host" class="btn danger">共有を停止</button>
+          </div>
+        </div>
+
+        <!-- クライアント側（画面を見る側） -->
+        <div class="mode-box">
+          <h2>2. 画面を見る（クライアント）</h2>
+          <p>ホストから受け取った接続IDを入力して接続します。</p>
+          <input type="text" id="target-peer-id" placeholder="接続IDを入力 (例: a1b2c3d4...)">
+          <button id="btn-connect" class="btn success">接続する</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ビューア・操作エリア -->
+    <section id="viewer-panel" class="hidden">
+      <div class="toolbar">
+        <span id="role-label">モード: -</span>
+        <div class="toolbar-actions">
+          <button id="btn-fullscreen" class="btn">全画面表示</button>
+          <button id="btn-disconnect" class="btn danger">切断</button>
+        </div>
+      </div>
+
+      <!-- 映像表示コンテナ -->
+      <div id="video-container">
+        <video id="remote-video" autoplay playsinline></video>
+        <!-- クライアントのマウス位置を示す仮想ポインター -->
+        <div id="remote-cursor" class="hidden">
+          <div class="cursor-dot"></div>
+          <span class="cursor-label">相手</span>
+        </div>
+      </div>
+
+      <!-- テキスト・クリップボード共有パネル -->
+      <div class="chat-box">
+        <div id="chat-log"></div>
+        <form id="chat-form">
+          <input type="text" id="chat-input" placeholder="URLやテキストを送信（クリップボード代わり）..." required>
+          <button type="submit" class="btn primary">送信</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
