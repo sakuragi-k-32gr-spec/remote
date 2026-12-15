@@ -87,7 +87,7 @@ input[type="text"] {
 .hint { font-size: 0.8rem; color: var(--muted); }
 
 .btn {
-  padding: 10px 16px;
+  padding: 8px 14px;
   border: none;
   border-radius: 6px;
   font-weight: 600;
@@ -101,10 +101,10 @@ input[type="text"] {
 .btn.primary { background: var(--primary); }
 .btn.success { background: var(--success); }
 .btn.danger { background: var(--danger); }
+.btn-xs { padding: 2px 8px; font-size: 0.75rem; margin-left: 8px; }
 
 .hidden { display: none !important; }
 
-/* ビューアエリア */
 .toolbar {
   display: flex;
   justify-content: space-between;
@@ -113,7 +113,11 @@ input[type="text"] {
   padding: 10px 16px;
   border-radius: 8px 8px 0 0;
   border: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 8px;
 }
+
+.toolbar-actions { display: flex; gap: 8px; }
 
 #video-container {
   position: relative;
@@ -123,6 +127,7 @@ input[type="text"] {
   overflow: hidden;
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
+  cursor: crosshair;
 }
 
 #remote-video {
@@ -132,7 +137,7 @@ input[type="text"] {
   display: block;
 }
 
-/* リモートポインター */
+/* リモートポインター＆波紋 */
 #remote-cursor {
   position: absolute;
   top: 0;
@@ -140,35 +145,52 @@ input[type="text"] {
   pointer-events: none;
   transform: translate(-50%, -50%);
   z-index: 10;
-  transition: top 0.05s linear, left 0.05s linear;
+  transition: top 0.04s linear, left 0.04s linear;
 }
 
 .cursor-dot {
-  width: 16px;
-  height: 16px;
-  background: rgba(239, 68, 68, 0.85);
+  width: 18px;
+  height: 18px;
+  background: rgba(239, 68, 68, 0.9);
   border: 2px solid #fff;
   border-radius: 50%;
-  box-shadow: 0 0 8px rgba(0,0,0,0.8);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
 }
 
-.cursor-dot.click-effect {
-  transform: scale(1.8);
-  background: rgba(250, 204, 21, 0.9);
-  transition: transform 0.15s ease-out;
+.cursor-ripple {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 3px solid #facc15;
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 0;
+}
+
+.cursor-ripple.animate {
+  animation: ripple-effect 0.6s ease-out;
+}
+
+@keyframes ripple-effect {
+  0% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(3.5); opacity: 0; }
 }
 
 .cursor-label {
-  display: inline-block;
+  position: absolute;
+  top: 20px;
+  left: 12px;
   background: var(--danger);
   color: white;
   font-size: 11px;
-  padding: 1px 6px;
+  font-weight: bold;
+  padding: 2px 6px;
   border-radius: 4px;
-  margin-left: 10px;
+  white-space: nowrap;
 }
 
-/* チャット・テキスト共有 */
 .chat-box {
   background: var(--card);
   border: 1px solid var(--border);
@@ -177,16 +199,23 @@ input[type="text"] {
 }
 
 #chat-log {
-  height: 120px;
+  height: 140px;
   overflow-y: auto;
   background: var(--bg);
-  padding: 8px;
+  padding: 10px;
   border-radius: 6px;
   margin-bottom: 8px;
   font-size: 0.9rem;
 }
 
-.chat-msg { margin-bottom: 6px; word-break: break-all; }
-.chat-msg span { color: var(--muted); font-size: 0.8rem; margin-right: 6px; }
+.chat-msg {
+  margin-bottom: 6px;
+  word-break: break-all;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.chat-msg .meta { color: var(--muted); font-size: 0.8rem; margin-right: 6px; }
+.chat-msg a { color: #60a5fa; text-decoration: underline; }
 
 #chat-form { display: flex; gap: 8px; }
