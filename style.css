@@ -117,7 +117,7 @@ input[type="text"] {
   gap: 8px;
 }
 
-.toolbar-actions { display: flex; gap: 8px; }
+.toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 #video-container {
   position: relative;
@@ -128,6 +128,7 @@ input[type="text"] {
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
   cursor: crosshair;
+  outline: none;
 }
 
 #remote-video {
@@ -137,7 +138,6 @@ input[type="text"] {
   display: block;
 }
 
-/* リモートポインター＆波紋 */
 #remote-cursor {
   position: absolute;
   top: 0;
