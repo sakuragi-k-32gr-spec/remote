@@ -9,6 +9,14 @@ let localAgentWs = null;
 let isHost = false;
 let lastMoveTime = 0;
 
+// 自動再接続・黒画面/フリーズ監視用変数
+let isManualDisconnect = false;
+let reconnectTimer = null;
+let healthCheckTimer = null;
+let lastHeartbeatTime = 0;
+let lastVideoTime = 0;
+let freezeCount = 0;
+
 const statusBadge = document.getElementById('status-badge');
 const setupPanel = document.getElementById('setup-panel');
 const viewerPanel = document.getElementById('viewer-panel');
@@ -121,19 +129,22 @@ function appendLog(sender, text, allowCopy = false) {
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 
-// ローカルのPython操作エージェントへ接続（ホスト側専用）
+// ローカルのPython操作エージェントへ接続（切断時は自動再接続）
 function connectLocalAgent() {
+  if (!isHost || isManualDisconnect) return;
   try {
     localAgentWs = new WebSocket('ws://127.0.0.1:8765');
     localAgentWs.onopen = () => {
-      appendLog('システム', '✅ Python操作エージェント接続完了（OS全体のマウス・キーボード・ジェスチャー操作が有効）');
+      appendLog('システム', '✅ Python操作エージェント接続完了（OS全体の遠隔操作が有効）');
     };
     localAgentWs.onerror = () => {
-      appendLog('システム', 'ℹ️ Pythonエージェント未起動のため、画面閲覧＆ポインター表示モードで動作します。');
       localAgentWs = null;
     };
     localAgentWs.onclose = () => {
       localAgentWs = null;
+      if (isHost && !isManualDisconnect && localStream) {
+        setTimeout(connectLocalAgent, 5000);
+      }
     };
   } catch (e) {
     localAgentWs = null;
@@ -149,49 +160,94 @@ document.getElementById('btn-start-host').addEventListener('click', async () => 
   localStorage.setItem('p2p_fixed_host_id', hostId);
 
   try {
+    // 黒画面・フリーズ防止のため解像度とフレームレートを最適化
     localStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30 },
-      audio: true
+      video: {
+        width: { max: 1280 },
+        height: { max: 720 },
+        frameRate: { max: 15 }
+      },
+      audio: false
     });
 
+    isManualDisconnect = false;
     isHost = true;
     updateStatus('サーバー接続中...', 'ready');
     connectLocalAgent();
-    peer = initPeer(hostId);
+    startHostPeer(hostId);
 
-    peer.on('error', (err) => {
-      if (err.type === 'unavailable-id') {
-        alert(`ID「${hostId}」は現在他のタブまたは別PCで使用中です。別のIDに変更して保存してください。`);
-      } else {
-        alert('接続エラー: ' + err.type + '\n' + err.message);
-      }
+    // ブラウザ標準の「共有停止」ボタンが押された時は完全終了
+    localStream.getVideoTracks()[0].onended = () => {
+      isManualDisconnect = true;
       cleanup();
-    });
-
-    peer.on('open', (id) => {
-      document.getElementById('my-peer-id').value = id;
-      document.getElementById('host-info').classList.remove('hidden');
-      document.getElementById('btn-start-host').classList.add('hidden');
-      updateStatus(`待機中 (ID: ${id})`, 'ready');
-    });
-
-    peer.on('connection', (conn) => {
-      dataConn = conn;
-      setupDataConnection();
-      mediaCall = peer.call(conn.peer, localStream);
-
-      remoteVideo.srcObject = localStream;
-      remoteVideo.muted = true;
-      showViewer(`ホスト（固定ID: ${hostId}）`);
-      updateStatus('接続中', 'connected');
-      playBeep(660, 0.2);
-    });
-
-    localStream.getVideoTracks()[0].onended = () => cleanup();
+    };
   } catch (err) {
     alert('画面共有がキャンセルされたか、許可されませんでした。\n' + err.message);
   }
 });
+
+function startHostPeer(hostId) {
+  if (peer) {
+    try { peer.destroy(); } catch (e) {}
+  }
+
+  peer = initPeer(hostId);
+
+  peer.on('open', (id) => {
+    document.getElementById('my-peer-id').value = id;
+    document.getElementById('host-info').classList.remove('hidden');
+    document.getElementById('btn-start-host').classList.add('hidden');
+    updateStatus(`待機中 (ID: ${id})`, 'ready');
+    startHealthMonitor();
+  });
+
+  // シグナリングサーバーから切断された場合の自動復旧
+  peer.on('disconnected', () => {
+    if (isManualDisconnect) return;
+    updateStatus('サーバー再接続中...', 'ready');
+    appendLog('システム', '⚠️ シグナリングサーバーから切断されました。再接続します...');
+    setTimeout(() => {
+      if (peer && !peer.destroyed && !isManualDisconnect) {
+        peer.reconnect();
+      }
+    }, 3000);
+  });
+
+  peer.on('error', (err) => {
+    if (isManualDisconnect) return;
+    if (err.type === 'unavailable-id') {
+      alert(`ID「${hostId}」は使用中です。別のIDに変更してください。`);
+      isManualDisconnect = true;
+      cleanup();
+      return;
+    }
+    appendLog('システム', `⚠️ 通信エラー (${err.type})。3秒後に自動復旧を試みます...`);
+    updateStatus('エラー復旧中...', 'ready');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      if (!isManualDisconnect && localStream) startHostPeer(hostId);
+    }, 3000);
+  });
+
+  peer.on('connection', (conn) => {
+    if (dataConn && dataConn.open) {
+      try { dataConn.close(); } catch (e) {}
+    }
+    if (mediaCall) {
+      try { mediaCall.close(); } catch (e) {}
+    }
+
+    dataConn = conn;
+    setupDataConnection();
+    mediaCall = peer.call(conn.peer, localStream);
+
+    remoteVideo.srcObject = localStream;
+    remoteVideo.muted = true;
+    showViewer(`ホスト（固定ID: ${hostId}）`);
+    updateStatus('接続中', 'connected');
+    playBeep(660, 0.2);
+  });
+}
 
 document.getElementById('btn-copy-id').addEventListener('click', () => {
   const idInput = document.getElementById('my-peer-id');
@@ -208,41 +264,142 @@ document.getElementById('btn-connect').addEventListener('click', () => {
   if (!targetId) return alert('接続IDを入力してください。');
   localStorage.setItem('p2p_last_target_id', targetId);
 
+  isManualDisconnect = false;
   isHost = false;
+  connectToHost(targetId);
+});
+
+function connectToHost(targetId) {
+  if (isManualDisconnect) return;
+  clearTimeout(reconnectTimer);
+
+  if (peer) {
+    try { peer.destroy(); } catch (e) {}
+  }
+
+  updateStatus('接続中...', 'ready');
   peer = initPeer();
 
   peer.on('open', () => {
-    updateStatus('接続試行中...', 'ready');
-    dataConn = peer.connect(targetId);
-    setupDataConnection();
+    dataConn = peer.connect(targetId, { reliable: true });
+    setupDataConnection(targetId);
 
     peer.on('call', (call) => {
       mediaCall = call;
       call.answer();
       call.on('stream', (stream) => {
         remoteVideo.srcObject = stream;
+        remoteVideo.play().catch(() => {});
+        lastHeartbeatTime = Date.now();
+        lastVideoTime = remoteVideo.currentTime;
+        freezeCount = 0;
+
         showViewer(`クライアント（接続先: ${targetId}）`);
         updateStatus('接続中', 'connected');
         videoContainer.focus();
+        startHealthMonitor(targetId);
+      });
+
+      call.on('close', () => {
+        scheduleClientReconnect(targetId, '映像ストリームが終了しました。');
       });
     });
   });
 
-  peer.on('error', (err) => {
-    alert('接続エラー: ' + err.type + '\nホスト側が「画面共有を開始」しているか確認してください。');
-    cleanup();
+  peer.on('disconnected', () => {
+    if (!isManualDisconnect && peer && !peer.destroyed) {
+      peer.reconnect();
+    }
   });
-});
+
+  peer.on('error', (err) => {
+    scheduleClientReconnect(targetId, `接続エラー (${err.type})`);
+  });
+}
+
+function scheduleClientReconnect(targetId, reason) {
+  if (isManualDisconnect || isHost) return;
+  updateStatus('自動再接続待機中...', 'ready');
+  appendLog('システム', `🔄 ${reason} 3秒後に自動再接続します...`);
+
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    if (!isManualDisconnect) {
+      connectToHost(targetId);
+    }
+  }, 3000);
+}
 
 // ==========================================
-// 3. データ通信（チャット・通知音・OS遠隔操作）
+// 3. ハートビート＆黒画面・フリーズ自動検知モニター
 // ==========================================
-function setupDataConnection() {
+function startHealthMonitor(targetId = null) {
+  clearInterval(healthCheckTimer);
+  lastHeartbeatTime = Date.now();
+  freezeCount = 0;
+
+  healthCheckTimer = setInterval(() => {
+    if (isManualDisconnect) return;
+
+    // ホスト側：生存信号（heartbeat）を毎秒送信
+    if (isHost) {
+      if (dataConn && dataConn.open) {
+        try {
+          dataConn.send({ type: 'heartbeat', ts: Date.now() });
+        } catch (e) {}
+      }
+    }
+    // クライアント側：生存信号・黒画面・フリーズをチェック
+    else if (targetId) {
+      const now = Date.now();
+
+      // 1) データ通信が6秒以上途絶えた場合
+      if (dataConn && dataConn.open && now - lastHeartbeatTime > 6000) {
+        scheduleClientReconnect(targetId, '応答が途絶えました（タイムアウト）。');
+        return;
+      }
+
+      // 2) 映像の黒画面（videoWidth === 0）またはフリーズを検知
+      if (remoteVideo.srcObject) {
+        const isBlackScreen = remoteVideo.videoWidth === 0 || remoteVideo.videoHeight === 0;
+        const isFrozen = !remoteVideo.paused && remoteVideo.currentTime === lastVideoTime;
+
+        if (isBlackScreen || isFrozen) {
+          freezeCount++;
+          // 黒画面なら3秒、フリーズなら5秒で自動再接続
+          const threshold = isBlackScreen ? 3 : 5;
+          if (freezeCount >= threshold) {
+            freezeCount = 0;
+            const msg = isBlackScreen
+              ? '黒画面（映像未受信）を検知しました。'
+              : '画面のフリーズを検知しました。';
+            scheduleClientReconnect(targetId, msg);
+          }
+        } else {
+          lastVideoTime = remoteVideo.currentTime;
+          freezeCount = 0;
+        }
+      }
+    }
+  }, 1000);
+}
+
+// ==========================================
+// 4. データ通信（チャット・通知音・OS遠隔操作）
+// ==========================================
+function setupDataConnection(targetId = null) {
   dataConn.on('open', () => {
-    appendLog('システム', 'P2Pデータ接続が完了しました。');
+    lastHeartbeatTime = Date.now();
+    appendLog('システム', '✅ P2Pデータ接続が完了しました。');
   });
 
   dataConn.on('data', (data) => {
+    lastHeartbeatTime = Date.now();
+
+    if (data.type === 'heartbeat') {
+      return;
+    }
+
     if (data.type === 'chat') {
       appendLog('相手', data.text, true);
       playBeep(520, 0.1);
@@ -257,12 +414,9 @@ function setupDataConnection() {
 
     // ホスト側での操作イベント受信
     if (isHost && data.type === 'control') {
-      // Pythonエージェントが繋がっていればOSを直接操作
       if (localAgentWs && localAgentWs.readyState === WebSocket.OPEN) {
         localAgentWs.send(JSON.stringify(data));
-      }
-      // 未接続時のフォールバック（仮想ポインター＆波紋表示）
-      else if (data.x !== undefined && data.y !== undefined) {
+      } else if (data.x !== undefined && data.y !== undefined) {
         remoteCursor.classList.remove('hidden');
         remoteCursor.style.left = `${data.x * 100}%`;
         remoteCursor.style.top = `${data.y * 100}%`;
@@ -281,12 +435,23 @@ function setupDataConnection() {
   });
 
   dataConn.on('close', () => {
-    alert('相手との接続が切れました。');
-    cleanup();
+    if (isManualDisconnect) return;
+    if (isHost) {
+      updateStatus(`待機中 (ID: ${fixedHostIdInput.value})`, 'ready');
+      appendLog('システム', 'ℹ️ クライアントが切断しました。再接続を待機しています...');
+    } else if (targetId) {
+      scheduleClientReconnect(targetId, '相手との接続が切れました。');
+    }
+  });
+
+  dataConn.on('error', () => {
+    if (!isHost && targetId && !isManualDisconnect) {
+      scheduleClientReconnect(targetId, 'データ通信エラーが発生しました。');
+    }
   });
 }
 
-// 映像上の正確な相対座標（0.0〜1.0）を計算（アスペクト比による黒帯を除外）
+// 映像上の正確な相対座標（0.0〜1.0）を計算
 function getNormalizedCoords(e) {
   const rect = remoteVideo.getBoundingClientRect();
   if (!remoteVideo.videoWidth || !remoteVideo.videoHeight) {
@@ -322,7 +487,7 @@ function sendControl(payload) {
 }
 
 // ==========================================
-// 4. PC用マウス＆キーボードイベント送信
+// 5. PC用マウス＆キーボードイベント送信
 // ==========================================
 videoContainer.addEventListener('mousemove', (e) => {
   const now = Date.now();
@@ -371,19 +536,14 @@ videoContainer.addEventListener('keyup', (e) => {
 });
 
 // ==========================================
-// 5. スマホ・タブレット用タッチジェスチャー操作
+// 6. スマホ・タブレット用タッチジェスチャー操作
 // ==========================================
 let touchState = {
-  startX: 0,
-  startY: 0,
-  lastX: 0,
-  lastY: 0,
-  startTime: 0,
-  lastTapTime: 0,
-  fingerCount: 0,
-  isDragging: false,
-  initialPinchDist: 0,
-  moved: false
+  startX: 0, startY: 0,
+  lastX: 0, lastY: 0,
+  startTime: 0, lastTapTime: 0,
+  fingerCount: 0, isDragging: false,
+  initialPinchDist: 0, moved: false
 };
 
 function getPinchDistance(touches) {
@@ -406,7 +566,6 @@ videoContainer.addEventListener('touchstart', (e) => {
     touchState.startX = touchState.lastX = t.clientX;
     touchState.startY = touchState.lastY = t.clientY;
 
-    // ダブルタップの2回目を離さずホールドでドラッグ開始
     if (now - touchState.lastTapTime < 280) {
       touchState.isDragging = true;
       sendControl({ action: 'mousedown', button: 0 });
@@ -426,7 +585,6 @@ videoContainer.addEventListener('touchmove', (e) => {
   e.preventDefault();
   touchState.moved = true;
 
-  // 1本指スライド：トラックパッド相対移動（ドラッグ中も移動可能）
   if (e.touches.length === 1 && touchState.fingerCount === 1) {
     const t = e.touches[0];
     const dx = t.clientX - touchState.lastX;
@@ -436,9 +594,7 @@ videoContainer.addEventListener('touchmove', (e) => {
 
     const { x, y } = getNormalizedCoords(t);
     sendControl({ action: 'mousemove', relative: true, dx, dy, x, y });
-  }
-  // 2本指：ピンチ拡大縮小 or 上下左右スクロール
-  else if (e.touches.length === 2) {
+  } else if (e.touches.length === 2) {
     const currentDist = getPinchDistance(e.touches);
     const distDiff = currentDist - touchState.initialPinchDist;
 
@@ -464,30 +620,26 @@ videoContainer.addEventListener('touchend', (e) => {
   const now = Date.now();
   const duration = now - touchState.startTime;
 
-  // ドラッグ終了
   if (touchState.isDragging) {
     touchState.isDragging = false;
     sendControl({ action: 'mouseup', button: 0 });
     return;
   }
 
-  // タップ判定（指がほぼ動いていない場合）
   if (!touchState.moved && duration < 250) {
     if (touchState.fingerCount === 1) {
       if (now - touchState.lastTapTime < 280) {
-        sendControl({ action: 'dblclick' }); // 1本指ダブルタップ
+        sendControl({ action: 'dblclick' });
         touchState.lastTapTime = 0;
       } else {
-        sendControl({ action: 'mousedown', button: 0 }); // 1本指タップ（現在カーソル位置をクリック）
+        sendControl({ action: 'mousedown', button: 0 });
         sendControl({ action: 'mouseup', button: 0 });
         touchState.lastTapTime = now;
       }
     } else if (touchState.fingerCount === 2) {
-      sendControl({ action: 'rightclick' }); // 2本指タップ（右クリック）
+      sendControl({ action: 'rightclick' });
     }
-  }
-  // 3本指スワイプ判定
-  else if (touchState.fingerCount === 3 && e.changedTouches.length > 0) {
+  } else if (touchState.fingerCount === 3 && e.changedTouches.length > 0) {
     const t = e.changedTouches[0];
     const diffX = t.clientX - touchState.startX;
     const diffY = t.clientY - touchState.startY;
@@ -501,7 +653,7 @@ videoContainer.addEventListener('touchend', (e) => {
 }, { passive: false });
 
 // ==========================================
-// 6. 呼び出し音・チャット・画面制御・切断
+// 7. 呼び出し音・チャット・画面制御・手動切断
 // ==========================================
 const btnPing = document.getElementById('btn-ping');
 if (btnPing) {
@@ -531,14 +683,25 @@ function showViewer(roleText) {
 }
 
 function cleanup() {
+  clearTimeout(reconnectTimer);
+  clearInterval(healthCheckTimer);
+
   if (localStream) {
     localStream.getTracks().forEach(track => track.stop());
     localStream = null;
   }
-  if (mediaCall) mediaCall.close();
-  if (dataConn) dataConn.close();
-  if (peer) peer.destroy();
-  if (localAgentWs) localAgentWs.close();
+  if (mediaCall) {
+    try { mediaCall.close(); } catch (e) {}
+  }
+  if (dataConn) {
+    try { dataConn.close(); } catch (e) {}
+  }
+  if (peer) {
+    try { peer.destroy(); } catch (e) {}
+  }
+  if (localAgentWs) {
+    try { localAgentWs.close(); } catch (e) {}
+  }
 
   remoteVideo.srcObject = null;
   remoteCursor.classList.add('hidden');
@@ -549,8 +712,15 @@ function cleanup() {
   updateStatus('未接続', 'disconnected');
 }
 
-document.getElementById('btn-stop-host').addEventListener('click', cleanup);
-document.getElementById('btn-disconnect').addEventListener('click', cleanup);
+document.getElementById('btn-stop-host').addEventListener('click', () => {
+  isManualDisconnect = true;
+  cleanup();
+});
+
+document.getElementById('btn-disconnect').addEventListener('click', () => {
+  isManualDisconnect = true;
+  cleanup();
+});
 
 document.getElementById('btn-fullscreen').addEventListener('click', () => {
   if (!document.fullscreenElement) {
