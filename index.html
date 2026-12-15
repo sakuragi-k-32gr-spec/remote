@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>P2P Remote Assist (Browser Only)</title>
+  <title>P2P Remote Desktop & Assist</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <header>
-    <h1>🖥️ P2P リモート画面共有・操作アシスト</h1>
+    <h1>🖥️ P2P リモート画面共有・操作</h1>
     <div id="status-badge" class="badge disconnected">未接続</div>
   </header>
 
   <main>
     <section id="setup-panel" class="card">
       <div class="mode-grid">
-        <!-- ホスト側（画面を見せる側） -->
+        <!-- ホスト側（操作されるPC） -->
         <div class="mode-box">
           <h2>1. 画面を共有する（ホスト）</h2>
           <p>このPCの固定接続ID（自動保存されます）:</p>
@@ -38,9 +38,9 @@
           </div>
         </div>
 
-        <!-- クライアント側（操作・指示する側） -->
+        <!-- クライアント側（操作するPC・Chromebook・スマホ） -->
         <div class="mode-box">
-          <h2>2. 画面を見る・操作指示する（クライアント）</h2>
+          <h2>2. 画面を見る・遠隔操作する（クライアント）</h2>
           <p>ホストPCの固定接続IDを入力して接続します。</p>
           <input type="text" id="target-peer-id" placeholder="接続IDを入力">
           <button id="btn-connect" class="btn success">接続する</button>
@@ -53,15 +53,17 @@
       <div class="toolbar">
         <span id="role-label">モード: -</span>
         <div class="toolbar-actions">
-          <button id="btn-ping" class="btn primary" title="相手の画面に音を鳴らして注目させます">🔔 呼び出し音</button>
+          <button id="btn-reload-stream" class="btn" title="映像が映らない時に再取得します">🔄 映像再取得</button>
+          <button id="btn-ping" class="btn primary" title="相手の画面に音を鳴らします">🔔 呼び出し音</button>
           <button id="btn-fullscreen" class="btn">全画面表示</button>
           <button id="btn-disconnect" class="btn danger">切断</button>
         </div>
       </div>
 
       <div id="video-container">
-        <video id="remote-video" autoplay playsinline></video>
-        <!-- リモートポインター＆クリック波紋 -->
+        <!-- Chromebook等の自動再生ブロックを防ぐため muted を指定 -->
+        <video id="remote-video" autoplay playsinline muted></video>
+        <!-- ポインター＆波紋 -->
         <div id="remote-cursor" class="hidden">
           <div class="cursor-ripple"></div>
           <div class="cursor-dot"></div>
