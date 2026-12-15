@@ -8,6 +8,9 @@ let lastMoveTime = 0;
 let isManualDisconnect = false;
 let reconnectTimer = null;
 
+// 3D視点モードのマウス感度（速すぎる場合は 0.8、遅い場合は 2.0 などに変更）
+const FPS_SENSITIVITY = 1.5;
+
 const clientId = 'client-' + Math.random().toString(36).substring(2, 10);
 const MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
 
@@ -19,6 +22,7 @@ const videoContainer = document.getElementById('video-container');
 const chatLog = document.getElementById('chat-log');
 const targetPeerIdInput = document.getElementById('target-peer-id');
 const targetPinInput = document.getElementById('target-pin');
+const btnFpsMode = document.getElementById('btn-fps-mode');
 
 videoContainer.setAttribute('tabindex', '0');
 
@@ -59,12 +63,15 @@ document.getElementById('btn-connect').addEventListener('click', () => {
   connectToHeadlessHost(hostId, pin);
 });
 
-document.getElementById('btn-reconnect').addEventListener('click', () => {
-  const hostId = targetPeerIdInput.value.trim();
-  const pin = targetPinInput.value.trim();
-  isManualDisconnect = false;
-  connectToHeadlessHost(hostId, pin);
-});
+const btnReconnect = document.getElementById('btn-reconnect');
+if (btnReconnect) {
+  btnReconnect.addEventListener('click', () => {
+    const hostId = targetPeerIdInput.value.trim();
+    const pin = targetPinInput.value.trim();
+    isManualDisconnect = false;
+    connectToHeadlessHost(hostId, pin);
+  });
+}
 
 async function connectToHeadlessHost(hostId, pin) {
   clearTimeout(reconnectTimer);
@@ -73,7 +80,6 @@ async function connectToHeadlessHost(hostId, pin) {
 
   const topicPrefix = `p2p-rdp-headless/${hostId}`;
 
-  // 1) WebRTC PeerConnection 作成
   pc = new RTCPeerConnection({
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
@@ -81,14 +87,11 @@ async function connectToHeadlessHost(hostId, pin) {
     ]
   });
 
-  // 映像受信専用トランシーバーを追加
   pc.addTransceiver('video', { direction: 'recvonly' });
 
-  // 操作・チャット用データチャネル作成
   dataChannel = pc.createDataChannel('control', { ordered: true });
   setupDataChannel();
 
-  // ホストからの映像ストリーム受信
   pc.ontrack = (event) => {
     if (event.streams && event.streams[0]) {
       remoteVideo.muted = true;
@@ -115,7 +118,6 @@ async function connectToHeadlessHost(hostId, pin) {
     }
   };
 
-  // 2) Offer SDP 生成と ICE 候補収集
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
 
@@ -128,10 +130,9 @@ async function connectToHeadlessHost(hostId, pin) {
       }
     };
     pc.addEventListener('icegatheringstatechange', checkState);
-    setTimeout(resolve, 1500); // 最大1.5秒待機
+    setTimeout(resolve, 1500);
   });
 
-  // 3) MQTT経由でホストPCへ接続要求（Offer）を送信
   mqttClient = mqtt.connect(MQTT_BROKER);
 
   mqttClient.on('connect', () => {
@@ -176,7 +177,27 @@ function setupDataChannel() {
 }
 
 // ==========================================
-// 2. 座標計算＆マウス・キーボード・タッチ操作送信
+// 2. 3D視点モード（Pointer Lock API）制御
+// ==========================================
+if (btnFpsMode) {
+  btnFpsMode.addEventListener('click', () => {
+    videoContainer.requestPointerLock();
+  });
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const isLocked = document.pointerLockElement === videoContainer;
+  if (btnFpsMode) {
+    btnFpsMode.textContent = isLocked ? '🎮 視点ロック中 (Escで解除)' : '🎮 3D視点モード';
+    btnFpsMode.classList.toggle('success', isLocked);
+  }
+  if (isLocked) {
+    videoContainer.focus();
+  }
+});
+
+// ==========================================
+// 3. 座標計算＆マウス・キーボード・タッチ操作送信
 // ==========================================
 function getNormalizedCoords(e) {
   const rect = remoteVideo.getBoundingClientRect();
@@ -214,6 +235,17 @@ function sendControl(payload) {
 }
 
 videoContainer.addEventListener('mousemove', (e) => {
+  // 3D視点ロック中は相対移動量（movementX/Y）を送信
+  if (document.pointerLockElement === videoContainer) {
+    const dx = Math.round(e.movementX * FPS_SENSITIVITY);
+    const dy = Math.round(e.movementY * FPS_SENSITIVITY);
+    if (dx !== 0 || dy !== 0) {
+      sendControl({ action: 'mousemove', relative: true, dx, dy });
+    }
+    return;
+  }
+
+  // 通常時は絶対座標を送信
   const now = Date.now();
   if (now - lastMoveTime < 25) return;
   lastMoveTime = now;
@@ -224,6 +256,13 @@ videoContainer.addEventListener('mousemove', (e) => {
 videoContainer.addEventListener('mousedown', (e) => {
   videoContainer.focus();
   if (remoteVideo.paused) remoteVideo.play().catch(() => {});
+
+  // 3D視点ロック中は現在位置でクリック（座標移動なし）
+  if (document.pointerLockElement === videoContainer) {
+    sendControl({ action: 'mousedown', button: e.button });
+    return;
+  }
+
   const { x, y } = getNormalizedCoords(e);
   sendControl({ action: 'mousedown', x, y, button: e.button });
 });
@@ -233,6 +272,10 @@ videoContainer.addEventListener('mouseup', (e) => {
 });
 
 videoContainer.addEventListener('dblclick', (e) => {
+  if (document.pointerLockElement === videoContainer) {
+    sendControl({ action: 'dblclick' });
+    return;
+  }
   const { x, y } = getNormalizedCoords(e);
   sendControl({ action: 'dblclick', x, y });
 });
@@ -296,8 +339,8 @@ videoContainer.addEventListener('touchmove', (e) => {
 
   if (e.touches.length === 1 && touchState.fingerCount === 1) {
     const t = e.touches[0];
-    const dx = t.clientX - touchState.lastX;
-    const dy = t.clientY - touchState.lastY;
+    const dx = Math.round((t.clientX - touchState.lastX) * FPS_SENSITIVITY);
+    const dy = Math.round((t.clientY - touchState.lastY) * FPS_SENSITIVITY);
     touchState.lastX = t.clientX;
     touchState.lastY = t.clientY;
     const { x, y } = getNormalizedCoords(t);
@@ -355,7 +398,7 @@ videoContainer.addEventListener('touchend', (e) => {
 }, { passive: false });
 
 // ==========================================
-// 3. チャット・呼び出し・切断・全画面
+// 4. チャット・呼び出し・切断・全画面
 // ==========================================
 document.getElementById('btn-ping').addEventListener('click', () => {
   if (dataChannel && dataChannel.readyState === 'open') {
@@ -382,6 +425,9 @@ function cleanupConnections() {
 
 function cleanupAll() {
   clearTimeout(reconnectTimer);
+  if (document.pointerLockElement) {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
   cleanupConnections();
   remoteVideo.srcObject = null;
   viewerPanel.classList.add('hidden');
