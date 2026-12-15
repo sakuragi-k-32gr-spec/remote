@@ -3,28 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>P2P Remote Desktop</title>
+  <title>P2P Remote Assist (Browser Only)</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <header>
-    <h1>🖥️ P2P リモートデスクトップ</h1>
+    <h1>🖥️ P2P リモート画面共有・操作アシスト</h1>
     <div id="status-badge" class="badge disconnected">未接続</div>
   </header>
 
   <main>
     <section id="setup-panel" class="card">
       <div class="mode-grid">
-        <!-- ホスト側（操作されるPC） -->
+        <!-- ホスト側（画面を見せる側） -->
         <div class="mode-box">
           <h2>1. 画面を共有する（ホスト）</h2>
-          <p>このPCの固定接続ID（初回アクセス時に自動生成・保存されます）:</p>
+          <p>このPCの固定接続ID（自動保存されます）:</p>
           <div class="copy-group">
             <input type="text" id="fixed-host-id" placeholder="固定ID">
             <button id="btn-save-id" class="btn">ID保存</button>
           </div>
-          <p class="hint">※任意の英数字（例: my-pc-1234）に変更して保存もできます。</p>
+          <p class="hint">※任意の英数字に変更して保存もできます。</p>
 
           <button id="btn-start-host" class="btn primary">このIDで画面共有を開始</button>
           
@@ -38,10 +38,10 @@
           </div>
         </div>
 
-        <!-- クライアント側（操作するPC） -->
+        <!-- クライアント側（操作・指示する側） -->
         <div class="mode-box">
-          <h2>2. 遠隔操作する（クライアント）</h2>
-          <p>ホストPCの固定接続IDを入力して接続します（前回入力したIDは自動記憶されます）。</p>
+          <h2>2. 画面を見る・操作指示する（クライアント）</h2>
+          <p>ホストPCの固定接続IDを入力して接続します。</p>
           <input type="text" id="target-peer-id" placeholder="接続IDを入力">
           <button id="btn-connect" class="btn success">接続する</button>
         </div>
@@ -53,6 +53,7 @@
       <div class="toolbar">
         <span id="role-label">モード: -</span>
         <div class="toolbar-actions">
+          <button id="btn-ping" class="btn primary" title="相手の画面に音を鳴らして注目させます">🔔 呼び出し音</button>
           <button id="btn-fullscreen" class="btn">全画面表示</button>
           <button id="btn-disconnect" class="btn danger">切断</button>
         </div>
@@ -60,16 +61,19 @@
 
       <div id="video-container">
         <video id="remote-video" autoplay playsinline></video>
+        <!-- リモートポインター＆クリック波紋 -->
         <div id="remote-cursor" class="hidden">
+          <div class="cursor-ripple"></div>
           <div class="cursor-dot"></div>
-          <span class="cursor-label">相手</span>
+          <span class="cursor-label">操作側</span>
         </div>
       </div>
 
+      <!-- URL遠隔送信・クリップボード・チャット -->
       <div class="chat-box">
         <div id="chat-log"></div>
         <form id="chat-form">
-          <input type="text" id="chat-input" placeholder="URLやテキストを送信..." required>
+          <input type="text" id="chat-input" placeholder="テキストやURLを送信（相手側でワンクリックコピー可能）..." required>
           <button type="submit" class="btn primary">送信</button>
         </form>
       </div>
